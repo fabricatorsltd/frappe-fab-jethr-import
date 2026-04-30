@@ -1,0 +1,21 @@
+{
+ "app": "fab_jethr_import",
+ "creation": "2026-04-28 13:10:00",
+ "docstatus": 0,
+ "doctype": "Desktop Icon",
+ "hidden": 0,
+ "icon": "upload",
+ "icon_type": "Link",
+ "idx": 1,
+ "label": "Jet HR Import",
+ "link_to": "Jet HR Import",
+ "link_type": "Workspace Sidebar",
+ "modified": "2026-04-28 13:10:00.000000",
+ "modified_by": "Administrator",
+ "name": "Jet HR Import",
+ "owner": "Administrator",
+ "parent_icon": "FAB",
+ "restrict_removal": 0,
+ "roles": [],
+ "standard": 1
+}

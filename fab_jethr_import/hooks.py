@@ -1,25 +1,25 @@
 app_name = "fab_jethr_import"
-app_title = "Jet HR import"
+app_title = "Jet HR Import"
 app_publisher = "fabricators"
-app_description = "Import reports from Jet HR to fill employee costs"
+app_description = "Jet HR workbook import for fab HR Italy"
 app_email = "support@fabricators.ltd"
 app_license = "agpl-3.0"
 
 # Apps
 # ------------------
 
-# required_apps = []
+required_apps = ["erpnext", "hrms", "fab", "fab_hr_italy"]
 
 # Each item in the list will be shown as an app in the apps page
-# add_to_apps_screen = [
-# 	{
-# 		"name": "fab_jethr_import",
-# 		"logo": "/assets/fab_jethr_import/logo.png",
-# 		"title": "Jet HR import",
-# 		"route": "/fab_jethr_import",
-# 		"has_permission": "fab_jethr_import.api.permission.has_app_permission"
-# 	}
-# ]
+app_home = "/app/jet-hr-import"
+
+add_to_apps_screen = [
+	{
+		"name": app_name,
+		"title": app_title,
+		"route": app_home,
+	}
+]
 
 # Includes in <head>
 # ------------------
@@ -86,7 +86,12 @@ app_license = "agpl-3.0"
 # ------------
 
 # before_install = "fab_jethr_import.install.before_install"
-# after_install = "fab_jethr_import.install.after_install"
+after_install = "fab_jethr_import.install.after_install"
+after_migrate = "fab_jethr_import.install.after_migrate"
+
+fab_hr_italy_employee_cost_sources = [
+	"fab_jethr_import.jet_hr_import.employee_cost_sources.get_jethr_employee_cost_sources"
+]
 
 # Uninstallation
 # ------------
@@ -255,4 +260,3 @@ app_license = "agpl-3.0"
 # ------------
 # List of apps whose translatable strings should be excluded from this app's translations.
 # ignore_translatable_strings_from = []
-
