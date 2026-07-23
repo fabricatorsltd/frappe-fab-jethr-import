@@ -36,7 +36,9 @@ JET_HR_COST_HEADERS = [
 	"Ratei ferie e permessi e contributi",
 	"Costi indiretti maturati nel mese",
 	"Costi indiretti erogati nel mese",
-	"Costo azienda totale (col P + col V - col W)",
+	# matched by prefix: Jet HR renames it whenever its own column letters
+	# shift, e.g. "Costo azienda totale (col Q + col W - col X)"
+	"Costo azienda totale",
 ]
 
 
@@ -92,7 +94,8 @@ def parse_jet_hr_company_cost_workbook(workbook_path: str, default_company: str)
 		return []
 
 	headers = [normalize_header(value) for value in rows[0]]
-	if headers[: len(JET_HR_COST_HEADERS)] != JET_HR_COST_HEADERS:
+	head = headers[: len(JET_HR_COST_HEADERS)]
+	if len(head) < len(JET_HR_COST_HEADERS) or head[:-1] != JET_HR_COST_HEADERS[:-1] or not head[-1].startswith(JET_HR_COST_HEADERS[-1]):
 		frappe.throw(
 			_(
 				"Only the Jet HR company-cost workbook is supported for now. Upload the 'costo aziendale' export."
@@ -143,7 +146,9 @@ def map_company_cost_row(row: dict[str, Any], default_company: str) -> dict[str,
 		"leave_accrual_amount": normalize_amount(row.get("Ratei ferie e permessi e contributi")),
 		"indirect_cost_accrued_amount": normalize_amount(row.get("Costi indiretti maturati nel mese")),
 		"indirect_cost_paid_amount": normalize_amount(row.get("Costi indiretti erogati nel mese")),
-		"total_company_cost": normalize_amount(row.get("Costo azienda totale (col P + col V - col W)")),
+		"total_company_cost": normalize_amount(
+			next((value for key, value in row.items() if str(key).startswith("Costo azienda totale")), None)
+		),
 	}
 
 
