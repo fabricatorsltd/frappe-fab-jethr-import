@@ -67,7 +67,32 @@ def get_uploaded_workbook_path() -> tuple[str, str]:
 	frappe.throw(_("Upload a Jet HR workbook first."))
 
 
+def workbook_headers(workbook_path: str) -> list[str]:
+	workbook = load_workbook(workbook_path, data_only=True, read_only=True)
+	worksheet = workbook.active
+	first = next(worksheet.iter_rows(values_only=True), None) or ()
+	headers = [str(value).strip() if value is not None else "" for value in first]
+	workbook.close()
+	return headers
+
+
+LEAVE_BALANCE_HEADERS = {
+	"Residuo ferie (giorni da 8h)": "leave_balance_days",
+	"Residuo permessi (giorni da 8h)": "permit_balance_days",
+	"Totale residui (giorni da 8h)": "total_balance_days",
+	"Valore residui": "residual_value_amount",
+}
+TFR_BALANCE_HEADER = "Accantonamento TFR"
+COST_MARKER_HEADER = "Totale lordo mensile"
+
+
 def import_jet_hr_workbook(workbook_path: str) -> dict[str, int]:
+	# route by report: the balance exports (residui, tfr) update existing entries,
+	# the company-cost export creates them
+	headers = workbook_headers(workbook_path)
+	if "Valore residui" in headers or (TFR_BALANCE_HEADER in headers and COST_MARKER_HEADER not in headers):
+		return import_jet_hr_balance_workbook(workbook_path)
+
 	rows = parse_jet_hr_company_cost_workbook(workbook_path, get_default_import_company())
 	if not rows:
 		frappe.throw(_("The uploaded Jet HR workbook does not contain importable rows."))
@@ -84,6 +109,50 @@ def import_jet_hr_workbook(workbook_path: str) -> dict[str, int]:
 
 	frappe.db.commit()
 	return {"imported": len(rows), "created": created, "updated": updated}
+
+
+def import_jet_hr_balance_workbook(workbook_path: str) -> dict[str, int]:
+	"""Update leave/permit/value residuals or the TFR balance on existing entries.
+
+	These Jet HR exports are per-employee snapshots for a period; each row is matched
+	to its Employee Cost Entry by codice fiscale and month and only fills the balance
+	fields, leaving the cost figures from the company-cost import untouched.
+	"""
+	workbook = load_workbook(workbook_path, data_only=True, read_only=True)
+	worksheet = workbook.active
+	rows = list(worksheet.iter_rows(values_only=True))
+	workbook.close()
+	if len(rows) < 2:
+		frappe.throw(_("The uploaded Jet HR workbook does not contain importable rows."))
+
+	headers = [str(value).strip() if value is not None else "" for value in rows[0]]
+	is_leave = "Valore residui" in headers
+	updated = 0
+	unmatched = 0
+	for raw_row in rows[1:]:
+		if not raw_row or not any(raw_row):
+			continue
+		row = dict(zip(headers, raw_row, strict=False))
+		codice_fiscale = normalize_text(row.get("Codice Fiscale"))
+		cost_month = parse_period_month(row.get("Periodo"))
+		if not codice_fiscale or not cost_month:
+			continue
+		entry = frappe.db.exists(
+			"Employee Cost Entry", {"employee_identifier": codice_fiscale, "cost_month": cost_month}
+		)
+		if not entry:
+			unmatched += 1
+			continue
+		if is_leave:
+			values = {field: normalize_amount(row.get(header)) for header, field in LEAVE_BALANCE_HEADERS.items()}
+		else:
+			values = {"tfr_balance_amount": normalize_amount(row.get(TFR_BALANCE_HEADER))}
+		for field, value in values.items():
+			frappe.db.set_value("Employee Cost Entry", entry, field, value, update_modified=False)
+		updated += 1
+
+	frappe.db.commit()
+	return {"kind": "leave" if is_leave else "tfr", "updated": updated, "unmatched": unmatched}
 
 
 def parse_jet_hr_company_cost_workbook(workbook_path: str, default_company: str) -> list[dict[str, Any]]:
