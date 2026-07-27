@@ -116,7 +116,12 @@ def map_company_cost_row(row: dict[str, Any], default_company: str) -> dict[str,
 	first_name = normalize_text(row.get("Nome"))
 	last_name = normalize_text(row.get("Cognome"))
 	full_name = " ".join(part for part in (first_name, last_name) if part)
-	employee = find_matching_employee(full_name)
+	employee = ensure_employee(
+		full_name=full_name,
+		codice_fiscale=normalize_text(row.get("Codice Fiscale")),
+		company=default_company,
+		date_of_joining=normalize_date(row.get("Data assunzione")),
+	)
 
 	return {
 		"company": default_company,
@@ -171,6 +176,128 @@ def upsert_employee_cost_entry(values: dict[str, Any]) -> str:
 	doc = frappe.get_doc({"doctype": "Employee Cost Entry", **values})
 	doc.insert(ignore_permissions=True)
 	return "created"
+
+
+CF_MONTH_CODES = {
+	"A": 1, "B": 2, "C": 3, "D": 4, "E": 5, "H": 6,
+	"L": 7, "M": 8, "P": 9, "R": 10, "S": 11, "T": 12,
+}
+
+
+def parse_codice_fiscale(codice_fiscale: str | None) -> tuple[Any, str | None]:
+	"""Derive date of birth and gender from an Italian codice fiscale.
+
+	Positions 7-11 hold year, a month letter and the day; a day above 40 marks a
+	female. The two-digit year is read as 19xx when it is past the current year,
+	otherwise 20xx.
+	"""
+	from datetime import date
+
+	from frappe.utils import getdate, today
+
+	cf = (codice_fiscale or "").strip().upper()
+	if len(cf) < 11:
+		return None, None
+	try:
+		year_two = int(cf[6:8])
+		day = int(cf[9:11])
+	except ValueError:
+		return None, None
+	month = CF_MONTH_CODES.get(cf[8])
+	if not month:
+		return None, None
+	gender = "Female" if day > 40 else "Male"
+	if day > 40:
+		day -= 40
+	current_two = getdate(today()).year % 100
+	year = 2000 + year_two if year_two <= current_two else 1900 + year_two
+	try:
+		return date(year, month, day), gender
+	except ValueError:
+		return None, gender
+
+
+def ensure_employee(
+	full_name: str | None,
+	codice_fiscale: str | None,
+	company: str,
+	date_of_joining: Any = None,
+) -> str | None:
+	"""Return the Employee for this person, creating it when missing.
+
+	Matched first by codice fiscale (stored on employee_number), then by name;
+	a new Employee derives birth date and gender from the codice fiscale so the
+	standard per-employee filters and reports work on the imported cost entries.
+	"""
+	from frappe.utils import today
+
+	cf = normalize_text(codice_fiscale)
+	full_name = normalize_text(full_name)
+
+	if cf:
+		existing = frappe.db.get_value("Employee", {"employee_number": cf}, "name")
+		if existing:
+			return existing
+
+	matched = find_matching_employee(full_name)
+	if matched:
+		if cf and not frappe.db.get_value("Employee", matched, "employee_number"):
+			frappe.db.set_value("Employee", matched, "employee_number", cf)
+		return matched
+
+	if not full_name:
+		return None
+
+	parts = full_name.split()
+	first_name = parts[0]
+	last_name = " ".join(parts[1:]) or parts[0]
+	date_of_birth, gender = parse_codice_fiscale(cf)
+	employee = frappe.get_doc(
+		{
+			"doctype": "Employee",
+			"first_name": first_name,
+			"last_name": last_name,
+			"employee_name": full_name,
+			"gender": gender or "Prefer not to say",
+			"date_of_birth": date_of_birth or "1970-01-01",
+			"date_of_joining": date_of_joining or today(),
+			"company": company,
+			"status": "Active",
+			"employee_number": cf or "",
+		}
+	)
+	employee.flags.ignore_permissions = True
+	employee.insert()
+	return employee.name
+
+
+def link_cost_entries_to_employees(company: str | None = None) -> dict[str, int]:
+	"""Backfill: create and link Employees for cost entries missing the link."""
+	result = {"linked": 0, "employees_created_or_matched": 0}
+	seen: set[str] = set()
+	filters: dict[str, Any] = {"employee": ["in", ["", None]]}
+	if company:
+		filters["company"] = company
+	entries = frappe.get_all(
+		"Employee Cost Entry",
+		filters=filters,
+		fields=["name", "company", "employee_name", "employee_identifier", "contract_start_date"],
+	)
+	for entry in entries:
+		employee = ensure_employee(
+			full_name=entry.employee_name,
+			codice_fiscale=entry.employee_identifier,
+			company=entry.company,
+			date_of_joining=entry.contract_start_date,
+		)
+		if not employee:
+			continue
+		seen.add(employee)
+		frappe.db.set_value("Employee Cost Entry", entry.name, "employee", employee, update_modified=False)
+		result["linked"] += 1
+	result["employees_created_or_matched"] = len(seen)
+	frappe.db.commit()
+	return result
 
 
 def find_matching_employee(full_name: str | None) -> str | None:
